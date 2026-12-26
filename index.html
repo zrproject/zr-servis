@@ -1809,6 +1809,7 @@
         ['mousemove', 'keydown', 'touchstart', 'click'].forEach(ev => document.addEventListener(ev, resetIdleTimer, { passive: true }));
         function authMsg(c) {
             if (['auth/invalid-credential', 'auth/wrong-password', 'auth/user-not-found', 'auth/invalid-email'].includes(c)) return 'Email atau password salah!';
+            if (c === 'auth/network-request-failed') return 'Tidak bisa menjangkau server Firebase. Periksa internet. Di data seluler, aktifkan DNS pribadi (dns.google) atau coba Wi-Fi.';
             if (c === 'auth/too-many-requests') return 'Terlalu banyak percobaan, coba lagi nanti.';
             if (c === 'auth/operation-not-allowed') return 'Aktifkan metode Email/Password di Firebase Console dulu.';
             return 'Login gagal (' + (c || 'tidak diketahui') + ')';
