@@ -96,6 +96,11 @@
                     <i class="fa-solid fa-key"></i> Masuk
                 </button>
                 <button type="button" onclick="lupaPassword()" class="text-[11px] text-slate-400 hover:text-brand-600 underline">Lupa password?</button>
+                <div class="pt-1">
+                    <input type="file" id="loginRestoreFile" accept=".json,application/json" class="hidden" onchange="pilihBackupLogin(event)">
+                    <button type="button" onclick="document.getElementById('loginRestoreFile').click()" class="text-[11px] text-slate-500 hover:text-brand-600 underline"><i class="fa-solid fa-upload"></i> Pulihkan dari file backup (setelah login)</button>
+                    <p id="loginRestoreInfo" class="text-[11px] text-emerald-700 font-semibold mt-1"></p>
+                </div>
             </form>
             <div class="pt-2 border-t border-slate-100 text-[11px] text-slate-400">
                 <button type="button" onclick="installApp()" style="display:none" class="js-install w-full mb-2 bg-accent-500 hover:bg-accent-600 text-white text-xs font-bold px-3 py-2.5 rounded-xl"><i class="fa-solid fa-download"></i> Pasang aplikasi di layar utama</button>
@@ -1094,18 +1099,25 @@
             if (window.appState.db) return;
             const b = document.getElementById('syncStatusBadge');
             if (b) b.innerHTML = '<span class="w-2 h-2 rounded-full bg-rose-400"></span><span>Firebase gagal dimuat</span>';
-            if (typeof toast === 'function') toast('Gagal memuat Firebase: ' + (window.__fbErr || 'tidak ada respons') + '. Matikan pemblokir iklan/DNS privat atau coba Chrome.');
+            if (typeof toast === 'function') toast('Gagal memuat Firebase: ' + (window.__fbErr || 'tidak ada respons') + '. Jaringan atau DNS HP kemungkinan menghalangi layanan Google. Coba ganti DNS (mis. dns.google), pindah ke Wi-Fi atau data lain, lalu muat ulang.');
         }, 8000);
     </script>
     <script type="module">
         // Muat Firebase dari gstatic; bila diblokir, coba sumber cadangan (esm.sh)
         const G = 'https://www.gstatic.com/firebasejs/10.8.0/', E = 'https://esm.sh/firebase@10.8.0/';
-        let fbApp, fbAuth, fbStore;
-        try {
-            [fbApp, fbAuth, fbStore] = await Promise.all([import(G + 'firebase-app.js'), import(G + 'firebase-auth.js'), import(G + 'firebase-firestore.js')]);
-        } catch (e1) {
-            try { [fbApp, fbAuth, fbStore] = await Promise.all([import(E + 'app'), import(E + 'auth'), import(E + 'firestore')]); }
-            catch (e2) { window.__fbErr = (e1 && e1.message || e1) + ' | ' + (e2 && e2.message || e2); throw e2; }
+        let fbApp, fbAuth, fbStore, fbAC = null;
+        const loadErr = [];
+        try {   // 1) paket Firebase yang disimpan di situs sendiri (paling andal)
+            const B = await import('./firebase-bundle.js'); fbApp = fbAuth = fbStore = fbAC = B;
+        } catch (e0) {
+            loadErr.push(e0 && e0.message || String(e0));
+            try {   // 2) gstatic, 3) esm.sh
+                [fbApp, fbAuth, fbStore] = await Promise.all([import(G + 'firebase-app.js'), import(G + 'firebase-auth.js'), import(G + 'firebase-firestore.js')]);
+            } catch (e1) {
+                loadErr.push(e1 && e1.message || String(e1));
+                try { [fbApp, fbAuth, fbStore] = await Promise.all([import(E + 'app'), import(E + 'auth'), import(E + 'firestore')]); }
+                catch (e2) { loadErr.push(e2 && e2.message || String(e2)); window.__fbErr = loadErr.join(' | '); throw e2; }
+            }
         }
         const { initializeApp } = fbApp;
         const { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged, sendPasswordResetEmail } = fbAuth;
@@ -1151,7 +1163,7 @@
             if (RECAPTCHA_SITE_KEY) {
                 try {
                     if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') self.FIREBASE_APPCHECK_DEBUG_TOKEN = true;
-                    let ac; try { ac = await import(G + 'firebase-app-check.js'); } catch (e1) { ac = await import(E + 'app-check'); }
+                    let ac = fbAC; if (!ac) { try { ac = await import(G + 'firebase-app-check.js'); } catch (e1) { ac = await import(E + 'app-check'); } }
                     ac.initializeAppCheck(app, { provider: new ac.ReCaptchaEnterpriseProvider(RECAPTCHA_SITE_KEY), isTokenAutoRefreshEnabled: true });
                 } catch (e) { console.warn('App Check tidak aktif', e); }
             }
@@ -1805,10 +1817,29 @@
             if (document.body.classList.contains('public-mode')) return;
             document.getElementById('lockscreenModal').classList.toggle('hidden', !!user);
             if (user) resetIdleTimer();
+            if (user && window._pendingRestore) { const d = window._pendingRestore; window._pendingRestore = null; setTimeout(() => jalankanRestoreTertunda(d), 900); }
         };
+        function pilihBackupLogin(ev) {
+            const f = ev.target.files[0]; if (!f) return;
+            const rd = new FileReader();
+            rd.onload = e => {
+                try {
+                    const d = JSON.parse(e.target.result);
+                    if (!Array.isArray(d.services) || !Array.isArray(d.sparepartList)) throw new Error('bukan file backup ZR-Service');
+                    window._pendingRestore = d;
+                    document.getElementById('loginRestoreInfo').textContent = `Backup siap: ${d.services.length} WO, ${d.sparepartList.length} sparepart. Silakan login, pemulihan berjalan setelah login.`;
+                } catch (err) { window._pendingRestore = null; document.getElementById('loginRestoreInfo').textContent = ''; toast('File backup tidak valid: ' + err.message); }
+            };
+            rd.readAsText(f);
+        }
+        async function jalankanRestoreTertunda(d) {
+            if (!confirm(`Pulihkan backup dari project "${d.project || 'tidak diketahui'}" (${(d.exportDate || '').slice(0, 10)}) ke project "${window.fbProjectId}"?\n\n${d.services.length} Work Order dan ${d.sparepartList.length} sparepart akan dimasukkan. Data dengan ID yang sama akan ditimpa.`)) return;
+            try { await window.dbRestoreBulkData(d); } catch (err) { toast('Gagal memulihkan: ' + err.message); }
+        }
         async function verifyAdminPasscode(e) {
             e.preventDefault();
             const err = document.getElementById('lockscreenError'), input = document.getElementById('lockscreenInput');
+            if (!window.fbLogin) { err.textContent = 'Firebase belum termuat. Periksa koneksi atau DNS, lalu muat ulang halaman.'; err.classList.remove('hidden'); return; }
             try { await window.fbLogin(document.getElementById('loginEmail').value.trim(), input.value); input.value = ''; err.classList.add('hidden'); }
             catch (ex) { err.textContent = authMsg(ex.code); err.classList.remove('hidden'); }
         }
